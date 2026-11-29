@@ -38,6 +38,7 @@ typedef enum {
   GHOSTTY_PLATFORM_INVALID,
   GHOSTTY_PLATFORM_MACOS,
   GHOSTTY_PLATFORM_IOS,
+  GHOSTTY_PLATFORM_GTK4 = 3, // Linux: a GtkGLArea owned by the embedder
 } ghostty_platform_e;
 
 typedef enum {
@@ -426,9 +427,17 @@ typedef struct {
   void* uiview;
 } ghostty_platform_ios_s;
 
+typedef struct {
+  // The GtkGLArea the surface renders into. void* keeps GTK headers out of
+  // this file, as nsview and uiview do. The embedder makes the area's
+  // GdkGLContext current before it calls into the surface.
+  void* gl_area;
+} ghostty_platform_gtk4_s;
+
 typedef union {
   ghostty_platform_macos_s macos;
   ghostty_platform_ios_s ios;
+  ghostty_platform_gtk4_s gtk4;
 } ghostty_platform_u;
 
 typedef enum {
@@ -1084,6 +1093,8 @@ bool ghostty_surface_needs_confirm_quit(ghostty_surface_t);
 bool ghostty_surface_process_exited(ghostty_surface_t);
 void ghostty_surface_refresh(ghostty_surface_t);
 void ghostty_surface_draw(ghostty_surface_t);
+void ghostty_surface_display_realized(ghostty_surface_t);
+void ghostty_surface_display_unrealized(ghostty_surface_t);
 void ghostty_surface_set_content_scale(ghostty_surface_t, double, double);
 void ghostty_surface_set_focus(ghostty_surface_t, bool);
 void ghostty_surface_set_occlusion(ghostty_surface_t, bool);

@@ -1496,9 +1496,14 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // thread delivers the new terminal state/cell buffers, we can show a single-frame
             // blank flash. To avoid this, satisfy the synchronous display by re-presenting the
             // last completed frame and let the normal render loop catch up on the next tick.
-            if (sync and size_changed and self.has_presented.load(.monotonic)) {
-                try self.api.presentLastTarget();
-                return;
+            // Darwin only: elsewhere `self.size.screen` is updated past this
+            // return, so size_changed would stay true and every later frame
+            // would re-present the old one (a frozen cursor after a resize).
+            if (comptime builtin.target.os.tag.isDarwin()) {
+                if (sync and size_changed and self.has_presented.load(.monotonic)) {
+                    try self.api.presentLastTarget();
+                    return;
+                }
             }
 
             // During resize/layout transitions, the platform can trigger draws before the IO

@@ -26,6 +26,12 @@ const log = std.log.scoped(.embedded_window);
 pub const resourcesDir = internal_os.resourcesDir;
 
 pub const App = struct {
+    /// On Linux the embedder's GtkGLArea owns the GL context and it is current
+    /// on the app thread only, so the renderer thread must not draw: it sends
+    /// redraw_surface and the embedder draws from its render signal
+    /// (action `render`, then ghostty_surface_draw).
+    pub const must_draw_from_app_thread = builtin.target.os.tag == .linux;
+
     /// Because we only expect the embedding API to be used in embedded
     /// environments, the options are extern so that we can expose it
     /// directly to a C callconv and not pay for any translation costs.
@@ -342,6 +348,7 @@ pub const App = struct {
 pub const Platform = union(PlatformTag) {
     macos: MacOS,
     ios: IOS,
+    gtk4: GTK4,
 
     // If our build target for libghostty is not darwin then we do
     // not include macos support at all.
@@ -355,6 +362,13 @@ pub const Platform = union(PlatformTag) {
         uiview: objc.Object,
     } else void;
 
+    /// Linux: the surface draws into a GtkGLArea that the embedder owns.
+    /// The embedder makes the area's GL context current before calling in.
+    pub const GTK4 = if (builtin.target.os.tag == .linux) struct {
+        /// The GtkGLArea (a GtkWidget*).
+        gl_area: *anyopaque,
+    } else void;
+
     // The C ABI compatible version of this union. The tag is expected
     // to be stored elsewhere.
     pub const C = extern union {
@@ -364,6 +378,10 @@ pub const Platform = union(PlatformTag) {
 
         ios: extern struct {
             uiview: ?*anyopaque,
+        },
+
+        gtk4: extern struct {
+            gl_area: ?*anyopaque,
         },
     };
 
@@ -384,6 +402,13 @@ pub const Platform = union(PlatformTag) {
                     break :ios error.UIViewMustBeSet);
                 break :ios .{ .ios = .{ .uiview = uiview } };
             } else error.UnsupportedPlatform,
+
+            .gtk4 => if (GTK4 != void) gtk4: {
+                const config = c_platform.gtk4;
+                const gl_area = config.gl_area orelse
+                    break :gtk4 error.GLAreaMustBeSet;
+                break :gtk4 .{ .gtk4 = .{ .gl_area = gl_area } };
+            } else error.UnsupportedPlatform,
         };
     }
 };
@@ -394,6 +419,7 @@ pub const PlatformTag = enum(c_int) {
 
     macos = 1,
     ios = 2,
+    gtk4 = 3,
 };
 
 pub const EnvVar = extern struct {
@@ -1735,6 +1761,23 @@ pub const CAPI = struct {
     /// call as soon as possible (NOW if possible).
     export fn ghostty_surface_draw(surface: *Surface) void {
         surface.draw();
+    }
+
+    /// The embedder's GL area was realized again after an unrealize (a
+    /// reparent for a split, a move between displays). Rebuilds the GPU
+    /// resources that display_unrealized freed. The GL context must be
+    /// current on the calling thread.
+    export fn ghostty_surface_display_realized(surface: *Surface) void {
+        surface.core_surface.renderer.displayRealized() catch |err| {
+            log.warn("displayRealized failed err={}", .{err});
+        };
+    }
+
+    /// The embedder's GL area is being unrealized: frees the GPU resources
+    /// tied to its context. The GL context must be current on the calling
+    /// thread.
+    export fn ghostty_surface_display_unrealized(surface: *Surface) void {
+        surface.core_surface.renderer.displayUnrealized();
     }
 
     /// Update the size of a surface. This will trigger resize notifications

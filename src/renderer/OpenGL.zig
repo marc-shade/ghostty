@@ -160,19 +160,19 @@ fn prepareContext(getProcAddress: anytype) !void {
 
 /// This is called early right after surface creation.
 pub fn surfaceInit(surface: *apprt.Surface) !void {
-    _ = surface;
-
     switch (apprt.runtime) {
         else => @compileError("unsupported app runtime for OpenGL"),
 
         // GTK uses global OpenGL context so we load from null.
-        apprt.gtk,
-        => try prepareContext(null),
+        apprt.gtk => try prepareContext(null),
 
-        apprt.embedded => {
-            // TODO(mitchellh): this does nothing today to allow libghostty
-            // to compile for OpenGL targets but libghostty is strictly
-            // broken for rendering on this platforms.
+        apprt.embedded => switch (surface.platform) {
+            // The embedder made the GtkGLArea's context current before
+            // creating the surface, so load from it as the GTK apprt does.
+            .gtk4 => try prepareContext(null),
+
+            // The other embedded platforms do not render with OpenGL.
+            else => {},
         },
     }
 
@@ -238,7 +238,9 @@ pub fn displayRealized(self: *const OpenGL) void {
     _ = self;
 
     switch (apprt.runtime) {
-        apprt.gtk => prepareContext(null) catch |err| {
+        // Embedded: only a GTK4 embedder calls this (its GtkGLArea was
+        // realized again); its context is current, as with the GTK apprt.
+        apprt.gtk, apprt.embedded => prepareContext(null) catch |err| {
             log.warn(
                 "Error preparing GL context in displayRealized, err={}",
                 .{err},

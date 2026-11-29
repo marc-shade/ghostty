@@ -396,8 +396,8 @@ fn drainMailbox(self: *Thread) !void {
                             &self.loop,
                             &self.cursor_c,
                             &self.cursor_c_cancel,
-                            void,
-                            null,
+                            Thread,
+                            self,
                             cursorCancelCallback,
                         );
                     }
@@ -651,7 +651,7 @@ fn cursorTimerCallback(
 }
 
 fn cursorCancelCallback(
-    _: ?*void,
+    self_: ?*Thread,
     _: *xev.Loop,
     _: *xev.Completion,
     r: xev.Timer.CancelError!void,
@@ -672,6 +672,22 @@ fn cursorCancelCallback(
             unreachable;
         },
     };
+
+    // Focus lost and regained in one mailbox pass: the regain saw the timer
+    // still active and did not restart it, then this cancel ended it. If we
+    // are focused when the cancel completes, start the blink timer again.
+    const t: *Thread = self_ orelse return .disarm;
+    if (t.flags.focused and t.cursor_c.state() != .active) {
+        t.flags.cursor_blink_visible = true;
+        t.cursor_h.run(
+            &t.loop,
+            &t.cursor_c,
+            cursorBlinkInterval(),
+            Thread,
+            t,
+            cursorTimerCallback,
+        );
+    }
 
     return .disarm;
 }
